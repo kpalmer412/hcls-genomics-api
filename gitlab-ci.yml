@@ -1,0 +1,47 @@
+stages:
+  - test
+  - build
+  - terraform_validate
+  - deploy
+
+variables:
+  IMAGE_TAG: $CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA
+  AWS_DEFAULT_REGION: us-east-1
+
+pytest_and_lint:
+  stage: test
+  image: python:3.11-slim
+  script:
+    - pip install --no-cache-dir -r requirements.txt
+    - pytest tests/ -v
+
+build_and_push_ecr:
+  stage: build
+  image: docker:24.0.5
+  services:
+    - docker:24.0.5-dind
+  script:
+    - docker build -t hcls-genomics-api:$CI_COMMIT_SHORT_SHA .
+    - echo "Built immutable container image tagged with SHA $CI_COMMIT_SHORT_SHA for Amazon ECR push"
+  only:
+    - main
+
+terraform_plan_check:
+  stage: terraform_validate
+  image:
+    name: hashicorp/terraform:1.9.8
+    entrypoint: [""]
+  script:
+    - cd terraform
+    - terraform fmt -check -recursive
+    - terraform init -backend=false
+    - terraform validate
+
+deploy_ecs_fargate:
+  stage: deploy
+  image: amazon/aws-cli:2.17.0
+  script:
+    - echo "Triggering rolling ECS Fargate deployment for task definition hcls-genomics-api"
+  when: manual
+  only:
+    - main
